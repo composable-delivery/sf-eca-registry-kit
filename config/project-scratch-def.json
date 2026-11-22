@@ -1,0 +1,10 @@
+{
+  "orgName": "sf-eca-registry scratch deploy",
+  "edition": "Developer",
+  "features": [],
+  "settings": {
+    "securitySettings": {
+      "enableClientSecretInRestApiAccess": true
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "action": "synchronize",
+  "number": 7,
+  "pull_request": {
+    "number": 7,
+    "state": "open",
+    "user": {
+      "login": "submitter-one",
+      "id": 11,
+      "type": "User"
+    },
+    "base": {
+      "ref": "main",
+      "repo": {
+        "full_name": "composable-delivery/sf-eca-registry"
+      }
+    },
+    "head": {
+      "ref": "change",
+      "sha": "ffffffffffffffffffffffffffffffffffffffff",
+      "repo": {
+        "full_name": "submitter-one/sf-eca-registry",
+        "fork": false
+      }
+    }
+  },
+  "repository": {
+    "full_name": "composable-delivery/sf-eca-registry"
+  },
+  "sender": {
+    "login": "submitter-one",
+    "id": 11
+  }
+}

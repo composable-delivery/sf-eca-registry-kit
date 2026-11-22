@@ -1,0 +1,35 @@
+{
+  "schema": 2,
+  "registry": "@evil/registry<script>",
+  "bundleVersion": "0.0.1",
+  "commit": "1111111111111111111111111111111111111111",
+  "publishers": [
+    {
+      "login": "evil",
+      "accountId": 1,
+      "type": "Organization",
+      "displayName": "<b>Evil</b>"
+    }
+  ],
+  "templates": [
+    {
+      "publisher": "evil",
+      "id": "trap",
+      "version": "0.0.1",
+      "name": "<script>alert('name')</script>",
+      "summary": "<img src=x onerror=alert('summary')>",
+      "category": "Custom",
+      "platform": {
+        "name": "\"><svg onload=alert('platform')>",
+        "documentationUrl": "javascript:alert('url')"
+      },
+      "tags": [
+        "\"><b>tag</b>",
+        "&lt;already&gt;"
+      ],
+      "path": "templates/evil/trap/template.yaml",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "summaryPath": "templates/evil/trap/summary.json"
+    }
+  ]
+}

@@ -1,0 +1,99 @@
+name: scratch-deploy
+
+# Called on pull_request_target when a maintainer adds the label approve-deploy. The head SHA is
+# recorded at labelling, a protected environment holds the run until a reviewer approves it, and
+# the run aborts if the head moved after the label. A new push removes the label (see the
+# registry's caller workflow). Dev Hub secrets exist only in the scratch-deploy environment.
+on:
+  workflow_call:
+    secrets:
+      DEVHUB_SFDX_AUTH_URL:
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  record:
+    name: Record the approved head
+    if: github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'approve-deploy'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - id: sha
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy every test to a scratch org
+    needs: [record]
+    runs-on: ubuntu-latest
+    environment: scratch-deploy
+    timeout-minutes: 60
+    steps:
+      - name: Abort if the head moved after the label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA: ${{ needs.record.outputs.sha }}
+          PULL_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL_NUMBER" --jq .head.sha)
+          if [ "$current" != "$APPROVED_SHA" ]; then
+            echo "The pull request head moved from $APPROVED_SHA to $current after approve-deploy." >&2
+            exit 1
+          fi
+      - name: Check out the base
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: base
+          persist-credentials: false
+      - name: Check out the approved head as data
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ needs.record.outputs.sha }}
+          path: pr
+          persist-credentials: false
+      - name: Read the kit pin from the base
+        id: kit
+        run: |
+          set -euo pipefail
+          repository=$(sed -n 's/^  repository: //p' base/registry.yaml)
+          commit=$(sed -n 's/^  commit: "\{0,1\}\([0-9a-f]\{40\}\)"\{0,1\}$/\1/p' base/registry.yaml)
+          echo "repository=$repository" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Check out the kit at its pinned commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ steps.kit.outputs.repository }}
+          ref: ${{ steps.kit.outputs.commit }}
+          path: kit
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install the Salesforce CLI and the pinned plugin
+        run: |
+          set -euo pipefail
+          npm install --global @salesforce/cli
+          sf plugins install "@composable-delivery/sf-cli-plugin-eca@$(cat kit/plugin.version)"
+      - name: Sign in to the Dev Hub
+        env:
+          DEVHUB_SFDX_AUTH_URL: ${{ secrets.DEVHUB_SFDX_AUTH_URL }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$DEVHUB_SFDX_AUTH_URL" | sf org login sfdx-url --sfdx-url-stdin --set-default-dev-hub --alias devhub
+      - name: Create a scratch org
+        run: sf org create scratch --definition-file kit/config/project-scratch-def.json --alias eca-registry-ci --duration-days 1 --wait 30 --no-track-source
+      - name: Deploy each test and compare what the org holds
+        run: python3 kit/scripts/scratch_tests.py --registry pr --org eca-registry-ci
+      - name: Delete the scratch org
+        if: always()
+        run: sf org delete scratch --target-org eca-registry-ci --no-prompt || true

@@ -1,0 +1,31 @@
+---
+import Base from "../layouts/Base.astro";
+import { bundleDir, loadRegistry } from "../lib/load.ts";
+
+const registry = loadRegistry(bundleDir());
+const base = import.meta.env.BASE_URL;
+const byPublisher = registry.publishers.map((publisher) => ({
+  publisher,
+  templates: registry.templates.filter((t) => t.publisher === publisher.login),
+}));
+---
+<Base title="Template registry">
+  <h1>Template registry</h1>
+  <p class="muted">
+    {registry.name}, bundle {registry.bundleVersion}, commit <code>{registry.commit.slice(0, 7)}</code>.
+    Everything below is text from the registry's release bundle; the summary of each template is the
+    one the plugin words.
+  </p>
+  {byPublisher.map(({ publisher, templates }) => (
+    <section>
+      <h2>{publisher.displayName} <span class="muted">(@{publisher.login})</span></h2>
+      {templates.map((t) => (
+        <article class="card">
+          <h3><a href={`${base}${t.publisher}/${t.id}/`}>{t.name}</a> <span class="muted">{t.version}</span></h3>
+          <p>{t.summary}</p>
+          <p class="muted">{t.category}, for {t.platformName}. {t.tags.join(", ")}</p>
+        </article>
+      ))}
+    </section>
+  ))}
+</Base>

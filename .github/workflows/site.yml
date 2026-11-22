@@ -1,0 +1,70 @@
+name: site
+
+# Called on push to the default branch only. The job guard and the Pages environment's deployment
+# branch rule both keep fork and pull request content away from the deployment.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    name: Build the site
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the registry
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: registry
+          persist-credentials: false
+      - name: Read the kit pin
+        id: kit
+        run: |
+          set -euo pipefail
+          repository=$(sed -n 's/^  repository: //p' registry/registry.yaml)
+          commit=$(sed -n 's/^  commit: "\{0,1\}\([0-9a-f]\{40\}\)"\{0,1\}$/\1/p' registry/registry.yaml)
+          echo "repository=$repository" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Check out the kit at its pinned commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ steps.kit.outputs.repository }}
+          ref: ${{ steps.kit.outputs.commit }}
+          path: kit
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Install the Salesforce CLI and the pinned plugin
+        run: |
+          set -euo pipefail
+          npm install --global @salesforce/cli
+          sf plugins install "@composable-delivery/sf-cli-plugin-eca@$(cat kit/plugin.version)"
+      - name: Build the bundle the site renders
+        run: sf eca template registry build --dir registry --out bundle --commit "$GITHUB_SHA"
+      - name: Build the site
+        working-directory: kit/site
+        env:
+          BUNDLE_DIR: ${{ github.workspace }}/bundle
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+        with:
+          path: kit/site/dist
+
+  deploy:
+    name: Deploy the site
+    needs: [build]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

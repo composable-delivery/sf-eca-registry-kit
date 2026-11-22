@@ -1,0 +1,5 @@
+node_modules/
+site/dist/
+site/.astro/
+*.tgz
+__pycache__/

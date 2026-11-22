@@ -1,0 +1,14 @@
+{
+  "name": "sf-eca-registry-site",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Static site that renders a registry release bundle.",
+  "scripts": {
+    "build": "astro build",
+    "test": "node --test test/build.test.mjs"
+  },
+  "dependencies": {
+    "astro": "7.4.13"
+  }
+}

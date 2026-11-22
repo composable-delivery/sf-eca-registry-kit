@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "publisher": {
+    "login": "evil",
+    "displayName": "<b>Evil</b>"
+  },
+  "id": "trap",
+  "version": "0.0.1",
+  "name": "x",
+  "summary": "x",
+  "source": "<script>alert('source')</script>",
+  "sections": [
+    {
+      "title": "<img src=x onerror=alert(1)>",
+      "rows": [
+        {
+          "label": "<svg onload=alert(2)>",
+          "text": "javascript:alert(5) <a href=\"javascript:alert(6)\">x</a>"
+        }
+      ]
+    }
+  ],
+  "descriptionHeading": "Description from <b>Evil</b>",
+  "description": [
+    {
+      "label": "Name",
+      "text": "[click](javascript:alert(3)) **bold** &amp; <iframe src=//evil></iframe>"
+    }
+  ],
+  "parameters": [
+    {
+      "id": "<X>",
+      "type": "string",
+      "required": true,
+      "default": "\"><script>1</script>"
+    }
+  ],
+  "risks": {
+    "scratch": [
+      {
+        "id": "r",
+        "severity": "high",
+        "title": "<u>t</u>",
+        "detail": "javascript:alert(4)"
+      }
+    ],
+    "sandbox": [
+      {
+        "id": "r",
+        "severity": "high",
+        "title": "<u>t</u>",
+        "detail": "javascript:alert(4)"
+      }
+    ],
+    "production": [
+      {
+        "id": "r",
+        "severity": "high",
+        "title": "<u>t</u>",
+        "detail": "javascript:alert(4)"
+      }
+    ]
+  }
+}

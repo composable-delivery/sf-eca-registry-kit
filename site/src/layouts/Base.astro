@@ -1,0 +1,35 @@
+---
+interface Props {
+  title: string;
+}
+const { title } = Astro.props;
+const base = import.meta.env.BASE_URL;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <style>
+      :root { color-scheme: light dark; --fg: #1d2330; --bg: #ffffff; --muted: #5a6475; --line: #d5d9e1; --warn: #8a5a00; --high: #a12020; }
+      @media (prefers-color-scheme: dark) { :root { --fg: #e6e9ef; --bg: #14171d; --muted: #a2abbb; --line: #2e3440; --warn: #e0b050; --high: #ff8a8a; } }
+      body { margin: 0 auto; max-width: 56rem; padding: 1.5rem 1rem 4rem; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+      a { color: inherit; }
+      h1, h2, h3 { line-height: 1.25; }
+      .muted { color: var(--muted); }
+      .card { border: 1px solid var(--line); border-radius: 6px; padding: 0.75rem 1rem; margin: 0.75rem 0; }
+      .card h3 { margin: 0 0 0.25rem; }
+      dl { margin: 0; }
+      dt { font-weight: 600; margin-top: 0.5rem; }
+      dd { margin: 0; overflow-wrap: anywhere; }
+      .risk-warning { color: var(--warn); }
+      .risk-high { color: var(--high); font-weight: 600; }
+      code { overflow-wrap: anywhere; }
+    </style>
+  </head>
+  <body>
+    <p><a href={base}>All templates</a></p>
+    <slot />
+  </body>
+</html>
