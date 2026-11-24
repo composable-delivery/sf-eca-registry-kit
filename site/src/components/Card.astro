@@ -1,0 +1,35 @@
+---
+import { filterKey as key, type Entry } from "../lib/load.ts";
+import { href } from "../lib/url.ts";
+
+interface Props {
+  entry: Entry;
+  filterable?: boolean;
+}
+const { entry, filterable = false } = Astro.props;
+const { template: t, publisher, flow } = entry;
+const data = filterable
+  ? {
+      "data-card": "",
+      "data-search": key([t.name, t.summary, t.platformName, t.category, flow, publisher.displayName, publisher.login, t.id, ...t.tags].join(" ").toLowerCase()),
+      "data-category": key(t.category),
+      "data-platform": key(t.platformName),
+      "data-flow": key(flow),
+      "data-publisher": publisher.login,
+      "data-tags": t.tags.map(key).join("\n"),
+    }
+  : {};
+---
+<li class="card" {...data}>
+  <h3><a href={href(`templates/${t.publisher}/${t.id}/`)}>{t.name}</a> <span class="version">{t.version}</span></h3>
+  <p>{t.summary}</p>
+  <ul class="badges" aria-label="Details">
+    <li class="badge">{t.category}</li>
+    {flow && <li class="badge flow">{flow}</li>}
+    <li class="badge">{t.platformName}</li>
+  </ul>
+  <p class="meta">
+    By <a href={href(`publishers/${publisher.login}/`)}>{publisher.displayName}</a>
+    {t.tags.length > 0 && <> · {t.tags.join(", ")}</>}
+  </p>
+</li>

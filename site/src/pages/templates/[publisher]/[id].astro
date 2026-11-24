@@ -1,0 +1,139 @@
+---
+import Base from "../../../layouts/Base.astro";
+import Command from "../../../components/Command.astro";
+import { bundleDir, githubLinks, linkOf, loadEntries } from "../../../lib/load.ts";
+import { href } from "../../../lib/url.ts";
+
+export function getStaticPaths() {
+  const { registry, entries } = loadEntries(bundleDir());
+  return entries.map((entry) => ({
+    params: { publisher: entry.template.publisher, id: entry.template.id },
+    props: { entry, registry },
+  }));
+}
+
+const { entry, registry } = Astro.props;
+const { template, publisher, summary, parameterText, flow } = entry;
+const docs = linkOf(template.platformUrl);
+const links = githubLinks(registry, entry);
+const reference = `${registry.name}/${template.publisher}/${template.id}`;
+const kinds = [
+  ["scratch", "Scratch org"],
+  ["sandbox", "Sandbox"],
+  ["production", "Production org"],
+] as const;
+const severityLabel: Record<string, string> = { note: "Note", warning: "Warning", high: "High" };
+const authorRows = summary.description.filter((row) => !row.label.startsWith("Parameter "));
+---
+<Base title={`${template.name} · ${registry.name}`} description="What this External Client App template grants, its risks, and how to deploy it." section="templates">
+  <p class="crumbs"><a href={href()}>Templates</a> / {publisher.displayName}</p>
+  <section class="hero">
+    <h1>{template.name} <span class="version">{template.version}</span></h1>
+    <p class="lede">{template.summary}</p>
+    <ul class="badges" aria-label="Details">
+      <li class="badge">{template.category}</li>
+      {flow && <li class="badge flow">{flow}</li>}
+      {template.tags.map((tag) => <li class="badge">{tag}</li>)}
+    </ul>
+  </section>
+
+  <section class="panel" aria-labelledby="use">
+    <h2 id="use" style="margin-top:0">Use this template</h2>
+    <ol class="steps">
+      <li>
+        Add the registry once.
+        <Command text={`sf eca template registry add ${registry.name}`} />
+      </li>
+      <li>
+        Review it, then deploy it to your org.
+        <Command text={`sf eca template view ${reference}`} />
+        <Command text={`sf eca template use ${reference} -o <target-org>`} />
+      </li>
+    </ol>
+    <p class="muted" style="margin-top:0.75rem">
+      The command shows the same review as this page before anything is deployed.
+    </p>
+  </section>
+
+  <h2>At a glance</h2>
+  <dl class="glance panel">
+    <div><dt>Publisher</dt><dd><a href={href(`publishers/${publisher.login}/`)}>{publisher.displayName}</a> (@{publisher.login})</dd></div>
+    <div><dt>Platform</dt><dd>{template.platformName}</dd></div>
+    <div><dt>Version</dt><dd>{template.version}</dd></div>
+    <div><dt>Reference</dt><dd><code>{reference}</code></dd></div>
+  </dl>
+  <ul class="links">
+    {docs ? <li><a href={docs} rel="noopener noreferrer">Platform documentation</a></li> : <li class="muted">Platform documentation: {template.platformUrl}</li>}
+    {links.source && <li><a href={links.source} rel="noopener noreferrer">Template source at {registry.commit.slice(0, 7)}</a></li>}
+  </ul>
+
+  <h2>What the app grants</h2>
+  <p class="notice">{summary.source}</p>
+  <div class="grid2">
+    {summary.sections.map((section) => (
+      <section class="panel">
+        <h3>{section.title}</h3>
+        <dl class="kv">
+          {section.rows.map((row) => (<><dt>{row.label}</dt><dd>{row.text}</dd></>))}
+        </dl>
+      </section>
+    ))}
+  </div>
+
+  <h2>Risks by target org</h2>
+  <div class="grid2">
+    {kinds.map(([kind, title]) => (
+      <section class="panel">
+        <h3>{title}</h3>
+        {summary.risks[kind].length === 0 ? <p class="muted">None reported.</p> : (
+          <ul class="risk-list">
+            {summary.risks[kind].map((risk) => (
+              <li>
+                <span class={`sev sev-${risk.severity}`}>{severityLabel[risk.severity] ?? risk.severity}</span><strong>{risk.title}</strong>
+                <p>{risk.detail}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    ))}
+  </div>
+
+  <h2>Parameters</h2>
+  {summary.parameters.length === 0 ? <p>This template has no parameters.</p> : (
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Parameter</th>
+            <th scope="col">Type</th>
+            <th scope="col">Default</th>
+            <th scope="col">Description from {publisher.displayName}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {summary.parameters.map((p) => {
+            const author = parameterText.get(p.id);
+            return (
+              <tr>
+                <td>
+                  <code>{p.id}</code>{p.required && <> <span class="req">required</span></>}
+                  {author?.label && <div class="muted">{author.label}</div>}
+                </td>
+                <td>{p.type}</td>
+                <td>{p.default === "" ? <span class="muted">none</span> : <code>{p.default}</code>}</td>
+                <td>{author?.helpText || <span class="muted">None given.</span>}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  )}
+
+  <h2>{summary.descriptionHeading}</h2>
+  <p class="muted">Written by the publisher and shown as plain text.</p>
+  <dl class="kv panel">
+    {authorRows.map((row) => (<><dt>{row.label}</dt><dd>{row.text}</dd></>))}
+  </dl>
+</Base>

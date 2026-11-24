@@ -1,31 +1,64 @@
 ---
 import Base from "../layouts/Base.astro";
-import { bundleDir, loadRegistry } from "../lib/load.ts";
+import Card from "../components/Card.astro";
+import Command from "../components/Command.astro";
+import { bundleDir, filterKey, loadEntries } from "../lib/load.ts";
+import { href } from "../lib/url.ts";
 
-const registry = loadRegistry(bundleDir());
-const base = import.meta.env.BASE_URL;
-const byPublisher = registry.publishers.map((publisher) => ({
-  publisher,
-  templates: registry.templates.filter((t) => t.publisher === publisher.login),
-}));
+const { registry, entries } = loadEntries(bundleDir());
+const unique = (values: string[]) => [...new Set(values)].filter(Boolean).sort((a, b) => a.localeCompare(b));
+const choices = {
+  category: unique(entries.map((e) => e.template.category)),
+  platform: unique(entries.map((e) => e.template.platformName)),
+  flow: unique(entries.map((e) => e.flow)),
+  tag: unique(entries.flatMap((e) => e.template.tags)),
+};
+const publishers = registry.publishers.filter((p) => entries.some((e) => e.publisher.login === p.login));
+const selects = [
+  ["category", "Category", choices.category.map((v) => [filterKey(v), v])],
+  ["platform", "Platform", choices.platform.map((v) => [filterKey(v), v])],
+  ["flow", "OAuth flow", choices.flow.map((v) => [filterKey(v), v])],
+  ["publisher", "Publisher", publishers.map((p) => [p.login, p.displayName])],
+  ["tag", "Tag", choices.tag.map((v) => [filterKey(v), v])],
+] as const;
 ---
-<Base title="Template registry">
-  <h1>Template registry</h1>
-  <p class="muted">
-    {registry.name}, bundle {registry.bundleVersion}, commit <code>{registry.commit.slice(0, 7)}</code>.
-    Everything below is text from the registry's release bundle; the summary of each template is the
-    one the plugin words.
-  </p>
-  {byPublisher.map(({ publisher, templates }) => (
-    <section>
-      <h2>{publisher.displayName} <span class="muted">(@{publisher.login})</span></h2>
-      {templates.map((t) => (
-        <article class="card">
-          <h3><a href={`${base}${t.publisher}/${t.id}/`}>{t.name}</a> <span class="muted">{t.version}</span></h3>
-          <p>{t.summary}</p>
-          <p class="muted">{t.category}, for {t.platformName}. {t.tags.join(", ")}</p>
-        </article>
+<Base title={`Templates · ${registry.name}`} description="Find and deploy External Client App templates for the sf eca plugin." section="templates">
+  <section class="hero">
+    <h1>External Client App templates</h1>
+    <p class="lede">
+      Ready-made definitions for Salesforce External Client Apps. Each page says what the app would be allowed to do before you deploy it.{" "}
+      {entries.length} templates from {publishers.length} {publishers.length === 1 ? "publisher" : "publishers"}.
+    </p>
+    <div class="panel">
+      <p><strong>Use a template</strong>: add this registry once, then deploy any template from it. <a href={href("guide/")}>More</a></p>
+      <Command text={`sf eca template registry add ${registry.name}`} />
+    </div>
+  </section>
+
+  <form id="filters" class="filters-form" role="search" aria-label="Find a template" hidden>
+    <div class="filters">
+      <div class="search">
+        <label for="q">Search</label>
+        <input id="q" name="q" type="search" placeholder="Name, platform, tag, publisher" autocomplete="off" />
+      </div>
+      {selects.map(([name, label, options]) => (
+        <div>
+          <label for={`f-${name}`}>{label}</label>
+          <select id={`f-${name}`} name={name}>
+            <option value="">All</option>
+            {options.map(([value, text]) => <option value={value}>{text}</option>)}
+          </select>
+        </div>
       ))}
-    </section>
-  ))}
+    </div>
+    <div class="filters-bar">
+      <button type="reset">Clear filters</button>
+      <span id="count" role="status" aria-live="polite" class="muted"></span>
+    </div>
+  </form>
+
+  <ul class="cards">
+    {entries.map((entry) => <Card entry={entry} filterable />)}
+  </ul>
+  <p id="empty" class="empty" hidden>No template matches. Clear a filter or search for something else.</p>
 </Base>

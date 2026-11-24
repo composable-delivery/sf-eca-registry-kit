@@ -1,0 +1,7 @@
+apiVersion: eca/v1
+kind: ExternalClientAppTemplate
+parameters:
+  - id: "<X>"
+    label: "<b>label</b> [x](javascript:alert(7))"
+    type: string
+    helpText: "<img src=x onerror=alert(8)> **bold**"

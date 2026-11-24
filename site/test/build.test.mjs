@@ -50,10 +50,12 @@ describe("the site renders a hostile bundle as text", () => {
 
   it("ships no script and no markup the bundle supplied", () => {
     const all = html.join("\n");
-    for (const tag of ["<script", "<img", "<svg", "<iframe", "<b>", "<u>", "<a href=\"javascript", "<a href='javascript"]) {
+    assert.ok(!all.includes("<script>"), "no inline script");
+    for (const tag of ["<img", "<svg", "<iframe", "<b>", "<u>", "<a href=\"javascript", "<a href='javascript"]) {
       assert.ok(!all.toLowerCase().includes(tag.toLowerCase()), `output contains ${tag}`);
     }
-    assert.ok(!/\son(error|load|click)=/i.test(all.replace(/&lt;[^]*?&gt;/g, "")), "an event handler attribute");
+    const markup = all.replace(/="[^"]*"/g, '=""').replace(/>[^<]*</g, "><");
+    assert.ok(!/\son\w+=/i.test(markup), "an event handler attribute");
     assert.ok(all.includes("&lt;script&gt;alert("), "the hostile name is shown as text");
     assert.ok(all.includes("&lt;img src=x onerror=alert("), "the hostile summary is shown as text");
   });
@@ -61,20 +63,22 @@ describe("the site renders a hostile bundle as text", () => {
   it("shows a link only when it is an https address", () => {
     const all = html.join("\n");
     assert.ok(!/href="javascript:/i.test(all));
-    assert.ok(all.includes("Documentation: javascript:alert(&#39;url&#39;)") || all.includes("Documentation: javascript:alert('url')"), "an unsafe link is text");
+    assert.ok(all.includes("documentation: javascript:alert(&#39;url&#39;)") || all.includes("documentation: javascript:alert('url')"), "an unsafe link is text");
   });
 
   it("renders markdown and entities in a bundle's text as they are", () => {
     const all = html.join("\n");
     assert.ok(all.includes("[click](javascript:alert(3)) **bold**"), "no markdown rendering");
     assert.ok(all.includes("&amp;amp;"), "an entity in the text is escaped again, not decoded");
-    assert.ok(!all.includes("<strong>"));
+    assert.ok(!all.includes("<strong>bold"));
   });
 
-  it("loads no external resource and ships no client code", () => {
-    assert.ok(files.every((f) => !f.endsWith(".js")), files.join(", "));
+  it("loads no external resource and ships one same-site script", () => {
+    const js = files.filter((f) => f.endsWith(".js")).map((f) => path.basename(f));
+    assert.deepStrictEqual(js, ["site.js"]);
     const all = html.join("\n");
-    assert.ok(!/<(link|script)[^>]+(src|href)=/i.test(all));
+    const external = [...all.matchAll(/<(?:link|script)[^>]+(?:src|href)="([^"]*)"/gi)].map((m) => m[1]).filter((u) => !u.startsWith("/") && u !== "data:,");
+    assert.deepStrictEqual(external, []);
   });
 });
 

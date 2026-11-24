@@ -1,35 +1,53 @@
 ---
+import "../styles/site.css";
+import { href } from "../lib/url.ts";
+import { bundleDir, filterKey, githubLinks, loadRegistry } from "../lib/load.ts";
+
 interface Props {
   title: string;
+  description?: string;
+  section?: "templates" | "guide";
 }
-const { title } = Astro.props;
-const base = import.meta.env.BASE_URL;
+const { title, description, section } = Astro.props;
+const registry = loadRegistry(bundleDir());
+const links = githubLinks(registry);
+const nav = [
+  ["templates", "Templates", href()],
+  ["guide", "Use and submit", href("guide/")],
+] as const;
 ---
 <!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>{title}</title>
-    <style>
-      :root { color-scheme: light dark; --fg: #1d2330; --bg: #ffffff; --muted: #5a6475; --line: #d5d9e1; --warn: #8a5a00; --high: #a12020; }
-      @media (prefers-color-scheme: dark) { :root { --fg: #e6e9ef; --bg: #14171d; --muted: #a2abbb; --line: #2e3440; --warn: #e0b050; --high: #ff8a8a; } }
-      body { margin: 0 auto; max-width: 56rem; padding: 1.5rem 1rem 4rem; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
-      a { color: inherit; }
-      h1, h2, h3 { line-height: 1.25; }
-      .muted { color: var(--muted); }
-      .card { border: 1px solid var(--line); border-radius: 6px; padding: 0.75rem 1rem; margin: 0.75rem 0; }
-      .card h3 { margin: 0 0 0.25rem; }
-      dl { margin: 0; }
-      dt { font-weight: 600; margin-top: 0.5rem; }
-      dd { margin: 0; overflow-wrap: anywhere; }
-      .risk-warning { color: var(--warn); }
-      .risk-high { color: var(--high); font-weight: 600; }
-      code { overflow-wrap: anywhere; }
-    </style>
+    {description && <meta name="description" content={filterKey(description)} />}
+    <link rel="icon" href="data:," />
+    <script is:inline defer src={href("site.js")}></script>
   </head>
   <body>
-    <p><a href={base}>All templates</a></p>
-    <slot />
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="wrap">
+        <a class="site-name" href={href()}>{registry.name}</a>
+        <nav aria-label="Main">
+          {nav.map(([key, label, to]) => (
+            <a href={to} aria-current={section === key ? "page" : undefined}>{label}</a>
+          ))}
+          {links.repo && <a href={links.repo} rel="noopener noreferrer">Source on GitHub</a>}
+        </nav>
+      </div>
+    </header>
+    <main id="main">
+      <div class="wrap"><slot /></div>
+    </main>
+    <footer class="site-footer">
+      <div class="wrap">
+        Release {registry.bundleVersion}, commit <code>{registry.commit.slice(0, 7)}</code>. The pages show what the registry's
+        release bundle says; the text of each template is written by its publisher.
+      </div>
+    </footer>
   </body>
 </html>

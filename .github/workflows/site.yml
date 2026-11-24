@@ -58,14 +58,26 @@ jobs:
           rm -f "$npmrc"
       - name: Build the bundle the site renders
         run: sf eca template registry build --dir registry --out bundle --commit "$GITHUB_SHA"
+      - name: Read the Pages configuration
+        id: pages
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - name: Build the site
         working-directory: kit/site
         env:
           BUNDLE_DIR: ${{ github.workspace }}/bundle
+          SITE_BASE: ${{ steps.pages.outputs.base_path }}
+          SITE_URL: ${{ steps.pages.outputs.origin }}
         run: |
           set -euo pipefail
           npm ci
           npm run build
+      - name: Check that every internal link and asset resolves under the base path
+        working-directory: kit/site
+        env:
+          BUNDLE_DIR: ${{ github.workspace }}/bundle
+          SITE_BASE: ${{ steps.pages.outputs.base_path }}
+          SITE_URL: ${{ steps.pages.outputs.origin }}
+        run: npm test
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: kit/site/dist

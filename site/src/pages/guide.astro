@@ -1,0 +1,42 @@
+---
+import Base from "../layouts/Base.astro";
+import Command from "../components/Command.astro";
+import { bundleDir, githubLinks, loadRegistry } from "../lib/load.ts";
+import { href } from "../lib/url.ts";
+
+const registry = loadRegistry(bundleDir());
+const links = githubLinks(registry);
+---
+<Base title={`Use and submit · ${registry.name}`} description="How to deploy a template from this registry and how to submit one." section="guide">
+  <h1>Use and submit</h1>
+
+  <h2>Use a template</h2>
+  <p>You need the <code>sf eca</code> plugin for the Salesforce CLI and an org you can deploy to.</p>
+  <ol class="steps">
+    <li>
+      Find a template in the <a href={href()}>list</a>. Search, or filter by category, platform, OAuth flow, publisher or tag.
+    </li>
+    <li>Add this registry to your machine, once.<Command text={`sf eca template registry add ${registry.name}`} /></li>
+    <li>
+      Read what a template would deploy.
+      <Command text={`sf eca template view ${registry.name}/<publisher>/<id>`} />
+    </li>
+    <li>
+      Deploy it. The command shows who can use the app, what it may do and the risks for the target org, and asks before it deploys.
+      <Command text={`sf eca template use ${registry.name}/<publisher>/<id> -o <target-org>`} />
+    </li>
+  </ol>
+  <p class="muted">Templates are written by their publishers. The summary on each page is generated from the template's settings, not from the publisher's wording.</p>
+
+  <h2>Submit a template or become a publisher</h2>
+  {links.newIssue ? (
+    <>
+      <p>New templates, new publishers and problem reports go through issue forms. A maintainer reviews each one.</p>
+      <ul class="links">
+        <li><a class="btn primary" href={links.newIssue} rel="noopener noreferrer">Open an issue form</a></li>
+        <li><a class="btn" href={links.discussions} rel="noopener noreferrer">Ask in Discussions</a></li>
+        <li><a class="btn" href={links.repo} rel="noopener noreferrer">Registry repository</a></li>
+      </ul>
+    </>
+  ) : <p class="muted">This registry has no GitHub address to link to.</p>}
+</Base>

@@ -1,0 +1,29 @@
+---
+import Base from "../../layouts/Base.astro";
+import Card from "../../components/Card.astro";
+import { bundleDir, loadEntries } from "../../lib/load.ts";
+import { href } from "../../lib/url.ts";
+
+export function getStaticPaths() {
+  const { registry, entries } = loadEntries(bundleDir());
+  return registry.publishers.map((publisher) => ({
+    params: { publisher: publisher.login },
+    props: { publisher, entries: entries.filter((e) => e.publisher.login === publisher.login) },
+  }));
+}
+
+const { publisher, entries } = Astro.props;
+---
+<Base title={`${publisher.displayName} · Publisher`} description={`Templates published by ${publisher.displayName}.`} section="templates">
+  <p class="crumbs"><a href={href()}>Templates</a> / Publishers</p>
+  <section class="hero">
+    <h1>{publisher.displayName}</h1>
+    <p class="lede">
+      GitHub account <a href={`https://github.com/${publisher.login}`} rel="noopener noreferrer">@{publisher.login}</a>.{" "}
+      {entries.length} {entries.length === 1 ? "template" : "templates"} in this registry.
+    </p>
+  </section>
+  <ul class="cards">
+    {entries.map((entry) => <Card entry={entry} />)}
+  </ul>
+</Base>
