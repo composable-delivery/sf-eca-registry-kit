@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
   pages: write
   id-token: write
 
@@ -39,11 +40,20 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
-      - name: Install the Salesforce CLI and the pinned plugin
+      - name: Install the Salesforce CLI and the pinned plugin from GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           npm install --global @salesforce/cli
-          sf plugins install "@composable-delivery/sf-cli-plugin-eca@$(cat kit/plugin.version)"
+          umask 077
+          npmrc="$RUNNER_TEMP/plugin.npmrc"
+          {
+            echo "@composable-delivery:registry=https://npm.pkg.github.com"
+            echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}"
+          } > "$npmrc"
+          NPM_CONFIG_USERCONFIG="$npmrc" sf plugins install "@composable-delivery/sf-cli-plugin-eca@$(cat kit/plugin.version)"
+          rm -f "$npmrc"
       - name: Build the bundle the site renders
         run: sf eca template registry build --dir registry --out bundle --commit "$GITHUB_SHA"
       - name: Build the site

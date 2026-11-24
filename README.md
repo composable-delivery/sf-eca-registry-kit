@@ -9,7 +9,7 @@ that follows the same layout.
 
 ```
 .github/workflows/{validate,release,site,scratch-deploy}.yml   on: workflow_call
-plugin.version              the plugin version the workflows install from npmjs
+plugin.version              the plugin version the workflows install from GitHub Packages
 config/project-scratch-def.json   scratch org the deploy check uses
 scripts/pr_scope.py         who a pull request may change (stdlib Python)
 scripts/compute_bump.py     the least version a release may carry (stdlib Python)
@@ -79,4 +79,4 @@ markdown, a path-traversing id) and checks that every string is text.
 
 The workflows have been linted with `actionlint` and the scripts are tested, but no workflow has
 run: the repositories, environments, secrets and the first release are created separately.
-`plugin.version` names the plugin version that exists once the plugin is published.
+`plugin.version` names the plugin version the workflows install from GitHub Packages (`npm.pkg.github.com`, scoped to `@composable-delivery`, authenticated with the run's `GITHUB_TOKEN`). The package must grant the registry repository read access under Actions access, and a calling job needs `packages: read`. The token is written to a temporary npm config for the install step only and removed after it.
