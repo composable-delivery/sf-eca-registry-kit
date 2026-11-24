@@ -52,6 +52,8 @@ jobs:
             echo "@composable-delivery:registry=https://npm.pkg.github.com"
             echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}"
           } > "$npmrc"
+          mkdir -p "$HOME/.config/sf"
+          echo '["@composable-delivery/sf-cli-plugin-eca"]' > "$HOME/.config/sf/unsignedPluginAllowList.json"
           NPM_CONFIG_USERCONFIG="$npmrc" sf plugins install "@composable-delivery/sf-cli-plugin-eca@$(cat kit/plugin.version)"
           rm -f "$npmrc"
       - name: Build the bundle the site renders
