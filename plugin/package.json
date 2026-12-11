@@ -1,0 +1,8 @@
+{
+  "name": "sf-eca-plugin-for-workflows",
+  "private": true,
+  "description": "Pins the sf eca plugin the workflows link, by version and integrity.",
+  "dependencies": {
+    "@composable-delivery/sf-cli-plugin-eca": "0.0.1-ci.1"
+  }
+}
