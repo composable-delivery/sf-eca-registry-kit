@@ -5,17 +5,17 @@ name: site
 on:
   workflow_call:
 
-permissions:
-  contents: read
-  packages: read
-  pages: write
-  id-token: write
+permissions: {}
 
 jobs:
   build:
     name: Build the site
     if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
     steps:
       - name: Check out the registry
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,6 +28,7 @@ jobs:
           set -euo pipefail
           repository=$(sed -n 's/^  repository: //p' registry/registry.yaml)
           commit=$(sed -n 's/^  commit: "\{0,1\}\([0-9a-f]\{40\}\)"\{0,1\}$/\1/p' registry/registry.yaml)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && [[ "$repository" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "registry.yaml has no canonical kit pin" >&2; exit 1; }
           echo "repository=$repository" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - name: Check out the kit at its pinned commit
@@ -40,24 +41,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-      - name: Install the Salesforce CLI and the pinned plugin from GitHub Packages
-        env:
-          NODE_AUTH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          npm ci --ignore-scripts --prefix kit/sf-cli
-          export PATH="$GITHUB_WORKSPACE/kit/sf-cli/node_modules/.bin:$PATH"
-          echo "$GITHUB_WORKSPACE/kit/sf-cli/node_modules/.bin" >> "$GITHUB_PATH"
-          umask 077
-          npmrc="$RUNNER_TEMP/plugin.npmrc"
-          {
-            echo "@composable-delivery:registry=https://npm.pkg.github.com"
-            echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}"
-          } > "$npmrc"
-          mkdir -p "$HOME/.config/sf"
-          echo '["@composable-delivery/sf-cli-plugin-eca"]' > "$HOME/.config/sf/unsignedPluginAllowList.json"
-          NPM_CONFIG_USERCONFIG="$npmrc" sf plugins install "@composable-delivery/sf-cli-plugin-eca@$(cat kit/plugin.version)"
-          rm -f "$npmrc"
+          package-manager-cache: false
+      - name: Install the Salesforce CLI and the plugin
+        uses: ./kit/.github/actions/install-sf
+        with:
+          token: ${{ github.token }}
+      - name: Put the Salesforce CLI on the path
+        run: echo "$GITHUB_WORKSPACE/kit/sf-cli/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Build the bundle the site renders
         run: sf eca template registry build --dir registry --out bundle --commit "$GITHUB_SHA"
       - name: Read the Pages configuration
@@ -88,6 +78,10 @@ jobs:
     name: Deploy the site
     needs: [build]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
