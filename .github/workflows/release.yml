@@ -6,17 +6,19 @@ name: release
 on:
   workflow_call:
 
-permissions:
-  contents: write
-  packages: write
-  id-token: write
-  attestations: write
+permissions: {}
 
 jobs:
   release:
     name: Build, attest and publish
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
     steps:
       - name: Check out the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,6 +31,7 @@ jobs:
           set -euo pipefail
           repository=$(sed -n 's/^  repository: //p' registry/registry.yaml)
           commit=$(sed -n 's/^  commit: "\{0,1\}\([0-9a-f]\{40\}\)"\{0,1\}$/\1/p' registry/registry.yaml)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && [[ "$repository" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "registry.yaml has no canonical kit pin" >&2; exit 1; }
           echo "repository=$repository" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - name: Check out the kit at its pinned commit
@@ -43,36 +46,37 @@ jobs:
           node-version: "22"
           registry-url: https://npm.pkg.github.com
           scope: "@composable-delivery"
+          package-manager-cache: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Install the Salesforce CLI and the pinned plugin from GitHub Packages
-        env:
-          NODE_AUTH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          npm ci --ignore-scripts --prefix kit/sf-cli
-          export PATH="$GITHUB_WORKSPACE/kit/sf-cli/node_modules/.bin:$PATH"
-          echo "$GITHUB_WORKSPACE/kit/sf-cli/node_modules/.bin" >> "$GITHUB_PATH"
-          umask 077
-          npmrc="$RUNNER_TEMP/plugin.npmrc"
-          {
-            echo "@composable-delivery:registry=https://npm.pkg.github.com"
-            echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}"
-          } > "$npmrc"
-          mkdir -p "$HOME/.config/sf"
-          echo '["@composable-delivery/sf-cli-plugin-eca"]' > "$HOME/.config/sf/unsignedPluginAllowList.json"
-          NPM_CONFIG_USERCONFIG="$npmrc" sf plugins install "@composable-delivery/sf-cli-plugin-eca@$(cat kit/plugin.version)"
-          rm -f "$npmrc"
+      - name: Install the Salesforce CLI and the plugin
+        uses: ./kit/.github/actions/install-sf
+        with:
+          token: ${{ github.token }}
+      - name: Put the Salesforce CLI on the path
+        run: echo "$GITHUB_WORKSPACE/kit/sf-cli/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Check the registry
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: sf eca template registry check --dir registry
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          stop=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+          echo "::stop-commands::$stop"
+          status=0
+          sf eca template registry check --dir registry || status=$?
+          echo "::$stop::"
+          exit "$status"
       - name: Build the bundle
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          sf eca template registry build --dir registry --out registry/dist --bundle-version "$version" --commit "$GITHUB_SHA"
+          stop=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+          echo "::stop-commands::$stop"
+          status=0
+          sf eca template registry build --dir registry --out registry/dist --bundle-version "$version" --commit "$GITHUB_SHA" || status=$?
+          echo "::$stop::"
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
           (cd registry && npm pkg set version="$version")
       - name: Find the previous release and refuse a tag below the computed minimum
         env:
@@ -94,7 +98,7 @@ jobs:
         run: |
           set -euo pipefail
           cd registry
-          tarball=$(npm pack --silent)
+          tarball=$(npm pack --silent --ignore-scripts)
           echo "tarball=registry/$tarball" >> "$GITHUB_OUTPUT"
       - name: Attest the tarball
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -104,7 +108,7 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARBALL: ${{ steps.pack.outputs.tarball }}
-        run: npm publish "$TARBALL"
+        run: npm publish "$TARBALL" --ignore-scripts  # zizmor: ignore[use-trusted-publishing]
       - name: Attach the same tarball to the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

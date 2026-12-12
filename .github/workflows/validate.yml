@@ -1,42 +1,38 @@
 name: validate
 
-# Called from a registry's own workflow on pull_request_target, push and tags. The called
-# workflow and the kit scripts come from the base, never from the pull request: the pull
-# request is checked out as data into pr/ and nothing in it is run.
+# Called from a registry's own workflow on pull_request (opened, synchronize, reopened, edited)
+# and on push to a branch.
+#   pull_request, every pull request: "Who changed what" runs the kit's stdlib scope check with a
+#     read-only token and no package access. For a fork this check is advisory: a fork can edit
+#     the calling workflow. The check a merge requires is the commit status registry/check.
+#   pull_request from a branch of the registry itself: "Check the registry" also runs the plugin's
+#     check, and "Record the result" sets registry/check on the head commit. A fork's token cannot
+#     set a status; a maintainer's run of review.yml sets it for a fork.
+#   push: "Check the registry" checks the pushed tree.
+# The pull request's files are checked out as data into pr/; nothing in them is run.
 on:
   workflow_call:
 
-permissions:
-  contents: read
-  packages: read
-  pull-requests: write
+permissions: {}
 
 jobs:
-  reset-approval:
-    name: A new push removes the deploy approval
-    if: github.event_name == 'pull_request_target' && github.event.action == 'synchronize'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Remove the label approve-deploy
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PULL_NUMBER: ${{ github.event.pull_request.number }}
-        run: gh pr edit "$PULL_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label approve-deploy || true
-
   scope:
     name: Who changed what
-    if: github.event_name == 'pull_request_target' && github.event.action != 'labeled'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - name: Check out the base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           path: base
           persist-credentials: false
       - name: Check out the pull request as data
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
           ref: ${{ github.event.pull_request.head.sha }}
           path: pr
           persist-credentials: false
@@ -46,6 +42,7 @@ jobs:
           set -euo pipefail
           repository=$(sed -n 's/^  repository: //p' base/registry.yaml)
           commit=$(sed -n 's/^  commit: "\{0,1\}\([0-9a-f]\{40\}\)"\{0,1\}$/\1/p' base/registry.yaml)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && [[ "$repository" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "registry.yaml has no canonical kit pin" >&2; exit 1; }
           echo "repository=$repository" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - name: Check out the kit at its pinned commit
@@ -59,24 +56,29 @@ jobs:
         with:
           python-version: "3.12"
       - name: Refuse a pull request that changes what its author may not
-        run: python3 kit/scripts/pr_scope.py --event "$GITHUB_EVENT_PATH" --base base --head pr
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 kit/scripts/pr_scope.py --event "$GITHUB_EVENT_PATH" --base base --head pr --head-sha "$HEAD_SHA"
 
   check:
     name: Check the registry
-    needs: [scope]
-    if: always() && (needs.scope.result == 'success' || needs.scope.result == 'skipped') && github.event.action != 'labeled'
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
     steps:
       - name: Check out the base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}
           path: base
           persist-credentials: false
       - name: Check out the pull request as data
-        if: github.event_name == 'pull_request_target'
+        if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
           ref: ${{ github.event.pull_request.head.sha }}
           path: pr
           persist-credentials: false
@@ -86,6 +88,7 @@ jobs:
           set -euo pipefail
           repository=$(sed -n 's/^  repository: //p' base/registry.yaml)
           commit=$(sed -n 's/^  commit: "\{0,1\}\([0-9a-f]\{40\}\)"\{0,1\}$/\1/p' base/registry.yaml)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && [[ "$repository" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "registry.yaml has no canonical kit pin" >&2; exit 1; }
           echo "repository=$repository" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - name: Check out the kit at its pinned commit
@@ -95,34 +98,69 @@ jobs:
           ref: ${{ steps.kit.outputs.commit }}
           path: kit
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-      - name: Install the Salesforce CLI and the pinned plugin from GitHub Packages
+          package-manager-cache: false
+      - name: Refuse a pull request that changes what its author may not
+        if: github.event_name == 'pull_request'
         env:
-          NODE_AUTH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 kit/scripts/pr_scope.py --event "$GITHUB_EVENT_PATH" --base base --head pr --head-sha "$HEAD_SHA"
+      - name: Install the Salesforce CLI and the plugin
+        uses: ./kit/.github/actions/install-sf
+        with:
+          token: ${{ github.token }}
+      - name: Put the Salesforce CLI on the path
+        run: echo "$GITHUB_WORKSPACE/kit/sf-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Check a pull request against its base
+        if: github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          npm ci --ignore-scripts --prefix kit/sf-cli
-          export PATH="$GITHUB_WORKSPACE/kit/sf-cli/node_modules/.bin:$PATH"
-          echo "$GITHUB_WORKSPACE/kit/sf-cli/node_modules/.bin" >> "$GITHUB_PATH"
-          umask 077
-          npmrc="$RUNNER_TEMP/plugin.npmrc"
-          {
-            echo "@composable-delivery:registry=https://npm.pkg.github.com"
-            echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}"
-          } > "$npmrc"
-          mkdir -p "$HOME/.config/sf"
-          echo '["@composable-delivery/sf-cli-plugin-eca"]' > "$HOME/.config/sf/unsignedPluginAllowList.json"
-          NPM_CONFIG_USERCONFIG="$npmrc" sf plugins install "@composable-delivery/sf-cli-plugin-eca@$(cat kit/plugin.version)"
-          rm -f "$npmrc"
-      - name: Check a pull request against its base
-        if: github.event_name == 'pull_request_target'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: sf eca template registry check --dir pr --base base --pr-event "$GITHUB_EVENT_PATH"
+          stop=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+          echo "::stop-commands::$stop"
+          status=0
+          sf eca template registry check --dir pr --base base --pr-event "$GITHUB_EVENT_PATH" || status=$?
+          echo "::$stop::"
+          exit "$status"
       - name: Check the registry
-        if: github.event_name != 'pull_request_target'
+        if: github.event_name == 'push'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: sf eca template registry check --dir base
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          stop=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+          echo "::stop-commands::$stop"
+          status=0
+          sf eca template registry check --dir base || status=$?
+          echo "::$stop::"
+          exit "$status"
+
+  report:
+    name: Record the result
+    needs: [scope, check]
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Set registry/check on the head commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          state=failure
+          if [ "$SCOPE_RESULT" = success ] && [ "$CHECK_RESULT" = success ]; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -f state="$state" -f context=registry/check -f target_url="$RUN_URL" \
+            -f description="scope: $SCOPE_RESULT, check: $CHECK_RESULT" > /dev/null

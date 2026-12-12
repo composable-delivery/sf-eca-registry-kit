@@ -3,8 +3,11 @@
     python3 -m unittest discover -s scripts -p 'test_*.py'
 """
 import importlib.util
+import contextlib
+import io
 import pathlib
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -24,6 +27,19 @@ submitters: {submitters}
 """
 
 
+def git(root, *args):
+    return subprocess.run(
+        ["git", "-C", str(root), "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+         "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+        check=True, capture_output=True,
+    )
+
+
+def commit(root):
+    git(root, "add", "-A", "-f")
+    git(root, "commit", "-q", "--allow-empty", "-m", "change")
+
+
 def put(root, rel, text):
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -40,6 +56,7 @@ def make_base(root):
     put(root, "templates/composable-delivery/web-app/README.md", "review\n")
 
 
+@unittest.skipUnless(shutil.which("git"), "needs git")
 class PrScope(unittest.TestCase):
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
@@ -47,10 +64,13 @@ class PrScope(unittest.TestCase):
         self.base = self.tmp / "base"
         self.head = self.tmp / "pr"
         make_base(self.base)
-        shutil.copytree(self.base, self.head)
+        git(self.base, "init", "-q", "-b", "main")
+        commit(self.base)
+        shutil.copytree(self.base, self.head, symlinks=True)
 
-    def run_event(self, name):
-        return ps.main(["--event", str(EVENTS / f"{name}.json"), "--base", str(self.base), "--head", str(self.head)])
+    def run_event(self, name, *extra):
+        commit(self.head)
+        return ps.main(["--event", str(EVENTS / f"{name}.json"), "--base", str(self.base), "--head", str(self.head), *extra])
 
     def edit(self, rel, extra="\n# changed\n"):
         path = self.head / rel
@@ -59,7 +79,6 @@ class PrScope(unittest.TestCase):
             handle.write(extra)
 
     def refusals(self, name):
-        import contextlib, io
         buffer = io.StringIO()
         with contextlib.redirect_stderr(buffer):
             code = self.run_event(name)
@@ -135,6 +154,7 @@ class PrScope(unittest.TestCase):
     def test_a_record_in_a_shape_the_kit_does_not_read_is_not_trusted(self):
         record = self.base / "templates/composable-delivery/.publisher.yaml"
         record.write_text(record.read_text().replace("submitters: [11, 12]", "submitters: &x [11, 12]"))
+        commit(self.base)
         shutil.copyfile(record, self.head / "templates/composable-delivery/.publisher.yaml")
         self.edit("templates/composable-delivery/web-app/template.yaml")
         self.assertEqual(self.refusals("submitter")[0], 1)
@@ -144,7 +164,60 @@ class PrScope(unittest.TestCase):
         self.edit("templates/composable-delivery/web-app/template.yaml")
         code, text = self.refusals("submitter")
         self.assertEqual(code, 1)
-        self.assertIn("link or special file", text)
+        self.assertIn("a link is not allowed", text)
+
+    def test_a_gitlink_is_refused(self):
+        nested = self.head / "templates/composable-delivery/web-app/sub"
+        nested.mkdir()
+        git(nested, "init", "-q", "-b", "main")
+        git(nested, "commit", "-q", "--allow-empty", "-m", "nested")
+        code, text = self.refusals("submitter")
+        self.assertEqual(code, 1)
+        self.assertIn("submodule (gitlink)", text)
+
+    def test_node_modules_bundle_and_dist_are_not_skipped(self):
+        for rel in ("node_modules/x/index.js", "bundle/x", "dist/x"):
+            put(self.head, rel, "x\n")
+        code, text = self.refusals("submitter")
+        self.assertEqual(code, 1)
+        for rel in ("node_modules/x/index.js", "bundle/x", "dist/x"):
+            self.assertIn(rel, text)
+        self.assertEqual(self.run_event("maintainer"), 0)
+
+    def test_a_mode_change_is_a_change(self):
+        (self.head / "templates/example-org/service/template.yaml").chmod(0o755)
+        code, text = self.refusals("submitter")
+        self.assertEqual(code, 1)
+        self.assertIn("not a submitter of example-org", text)
+
+    def test_a_file_name_with_a_newline_is_refused_and_escaped(self):
+        put(self.head, "templates/composable-delivery/web-app/a\n::error::pwned.yaml", "x\n")
+        code, text = self.refusals("maintainer")
+        self.assertEqual(code, 1)
+        self.assertIn("\\x0a::error::pwned", text)
+        self.assertFalse([line for line in text.splitlines() if line.startswith("::")])
+
+    def test_shown_escapes_control_characters(self):
+        self.assertEqual(ps.shown("a\nb\x1b\\c\x85"), "a\\x0ab\\x1b\\x5cc\\x85")
+
+    def test_malformed_ls_tree_output_is_unusable_input(self):
+        done = subprocess.CompletedProcess([], 0, stdout=b"100644 blob\n", stderr=b"")
+        original = ps.subprocess.run
+        ps.subprocess.run = lambda *a, **k: done
+        try:
+            with self.assertRaises(ps.InputError):
+                ps.tree(self.base)
+            args = ["--event", str(EVENTS / "maintainer.json"), "--base", str(self.base), "--head", str(self.head)]
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(ps.main(args), 2)
+        finally:
+            ps.subprocess.run = original
+
+    def test_head_sha_must_match(self):
+        self.assertEqual(self.run_event("maintainer", "--head-sha", "0" * 40), 2)
+        sha = git(self.head, "rev-parse", "HEAD").stdout.decode().strip()
+        args = ["--event", str(EVENTS / "maintainer.json"), "--base", str(self.base), "--head", str(self.head)]
+        self.assertEqual(ps.main([*args, "--head-sha", sha]), 0)
 
     def test_unusable_input_exits_2(self):
         self.assertEqual(ps.main(["--event", str(self.tmp / "none.json"), "--base", str(self.base), "--head", str(self.head)]), 2)
@@ -152,6 +225,9 @@ class PrScope(unittest.TestCase):
         bad.write_text('{"pull_request": {"user": {"id": "11"}}}')
         self.assertEqual(ps.main(["--event", str(bad), "--base", str(self.base), "--head", str(self.head)]), 2)
         self.assertEqual(ps.main(["--event", str(EVENTS / "submitter.json"), "--base", str(self.tmp / "x"), "--head", str(self.head)]), 2)
+        plain = self.tmp / "plain"
+        plain.mkdir()
+        self.assertEqual(ps.main(["--event", str(EVENTS / "submitter.json"), "--base", str(self.base), "--head", str(plain)]), 2)
 
 
 if __name__ == "__main__":

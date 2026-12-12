@@ -1,0 +1,371 @@
+name: review
+
+# Called from a registry's workflow_dispatch workflow, which a maintainer runs for one pull request
+# and the full head commit they read (inputs pr and sha).
+#   check:  the scope check and the plugin's registry check of that commit against the pull
+#           request's base; the result is the commit status registry/check on that commit.
+#   deploy: only with deploy: true, and only if a maintainer approved exactly that commit or a
+#           maintainer opened the pull request. Runs both checks again on its own runner, reads the
+#           approval again after the environment's wait, signs in to the Dev Hub with the
+#           scratch-deploy environment's secrets, creates a scratch org, signs out, deploys every
+#           test and compares, then deletes the org. The result is the commit status
+#           registry/scratch-deploy.
+# The run must be on the default branch, and the maintainer is the user who triggered it.
+# Every job stops if the pull request's head is no longer sha. The pull request's files are data.
+on:
+  workflow_call:
+    inputs:
+      pr:
+        type: number
+        required: true
+      sha:
+        type: string
+        required: true
+      deploy:
+        type: boolean
+        required: false
+        default: false
+
+permissions: {}
+
+jobs:
+  resolve:
+    name: Resolve the pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      base_sha: ${{ steps.gate.outputs.base_sha }}
+      author_id: ${{ steps.gate.outputs.author_id }}
+    steps:
+      - name: Check out the registry at the dispatched commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: registry
+          persist-credentials: false
+      - name: Read the kit pin
+        id: kit
+        run: |
+          set -euo pipefail
+          repository=$(sed -n 's/^  repository: //p' registry/registry.yaml)
+          commit=$(sed -n 's/^  commit: "\{0,1\}\([0-9a-f]\{40\}\)"\{0,1\}$/\1/p' registry/registry.yaml)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && [[ "$repository" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "registry.yaml has no canonical kit pin" >&2; exit 1; }
+          echo "repository=$repository" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Check out the kit at its pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.kit.outputs.repository }}
+          ref: ${{ steps.kit.outputs.commit }}
+          path: kit
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Decide whether this run may check, and deploy, that commit
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          SHA: ${{ inputs.sha }}
+          DEPLOY: ${{ inputs.deploy }}
+          ACTOR: ${{ github.triggering_actor }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          actor_id=$(gh api "users/$ACTOR" --jq .id)
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > "$RUNNER_TEMP/pull.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" > "$RUNNER_TEMP/reviews.json"
+          deploy=()
+          if [ "$DEPLOY" = "true" ]; then deploy=(--deploy); fi
+          python3 kit/scripts/review_gate.py \
+            --pull "$RUNNER_TEMP/pull.json" --reviews "$RUNNER_TEMP/reviews.json" \
+            --maintainers registry/maintainers.yaml --repository "$GITHUB_REPOSITORY" \
+            --default-branch "$DEFAULT_BRANCH" --ref "$GITHUB_REF" --sha "$SHA" --actor-id "$actor_id" \
+            "${deploy[@]}" --output "$GITHUB_OUTPUT"
+
+  check:
+    name: Check the commit
+    needs: [resolve]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: read
+    steps:
+      - name: Stop if the head moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)
+          if [ "$current" != "$SHA" ]; then
+            echo "The pull request's head is $current, not $SHA." >&2
+            exit 1
+          fi
+      - name: Check out the registry at the dispatched commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: registry
+          persist-credentials: false
+      - name: Check out the base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.base_sha }}
+          path: base
+          persist-credentials: false
+      - name: Check out the commit as data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          path: pr
+          persist-credentials: false
+      - name: Read the kit pin
+        id: kit
+        run: |
+          set -euo pipefail
+          repository=$(sed -n 's/^  repository: //p' registry/registry.yaml)
+          commit=$(sed -n 's/^  commit: "\{0,1\}\([0-9a-f]\{40\}\)"\{0,1\}$/\1/p' registry/registry.yaml)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && [[ "$repository" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "registry.yaml has no canonical kit pin" >&2; exit 1; }
+          echo "repository=$repository" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Check out the kit at its pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.kit.outputs.repository }}
+          ref: ${{ steps.kit.outputs.commit }}
+          path: kit
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Write the pull request event the checks read
+        env:
+          PR: ${{ inputs.pr }}
+          AUTHOR_ID: ${{ needs.resolve.outputs.author_id }}
+        run: printf '{"pull_request":{"number":%d,"user":{"id":%d}}}\n' "$PR" "$AUTHOR_ID" > "$RUNNER_TEMP/pr-event.json"
+      - name: Refuse a pull request that changes what its author may not
+        env:
+          SHA: ${{ inputs.sha }}
+        run: python3 kit/scripts/pr_scope.py --event "$RUNNER_TEMP/pr-event.json" --base base --head pr --head-sha "$SHA"
+      - name: Install the Salesforce CLI and the plugin
+        uses: ./kit/.github/actions/install-sf
+        with:
+          token: ${{ github.token }}
+      - name: Put the Salesforce CLI on the path
+        run: echo "$GITHUB_WORKSPACE/kit/sf-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Check the commit against its base
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          stop=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+          echo "::stop-commands::$stop"
+          status=0
+          sf eca template registry check --dir pr --base base --pr-event "$RUNNER_TEMP/pr-event.json" || status=$?
+          echo "::$stop::"
+          exit "$status"
+
+  deploy:
+    name: Deploy every test to a scratch org
+    needs: [resolve, check]
+    if: inputs.deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: scratch-deploy
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: read
+    steps:
+      - name: Stop if the head moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)
+          if [ "$current" != "$SHA" ]; then
+            echo "The pull request's head is $current, not $SHA." >&2
+            exit 1
+          fi
+      - name: Check out the registry at the dispatched commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: registry
+          persist-credentials: false
+      - name: Read the kit pin
+        id: kit
+        run: |
+          set -euo pipefail
+          repository=$(sed -n 's/^  repository: //p' registry/registry.yaml)
+          commit=$(sed -n 's/^  commit: "\{0,1\}\([0-9a-f]\{40\}\)"\{0,1\}$/\1/p' registry/registry.yaml)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] && [[ "$repository" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "registry.yaml has no canonical kit pin" >&2; exit 1; }
+          echo "repository=$repository" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Check out the kit at its pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.kit.outputs.repository }}
+          ref: ${{ steps.kit.outputs.commit }}
+          path: kit
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check the approval again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          SHA: ${{ inputs.sha }}
+          ACTOR: ${{ github.triggering_actor }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          actor_id=$(gh api "users/$ACTOR" --jq .id)
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > "$RUNNER_TEMP/pull-again.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" > "$RUNNER_TEMP/reviews-again.json"
+          python3 kit/scripts/review_gate.py \
+            --pull "$RUNNER_TEMP/pull-again.json" --reviews "$RUNNER_TEMP/reviews-again.json" \
+            --maintainers registry/maintainers.yaml --repository "$GITHUB_REPOSITORY" \
+            --default-branch "$DEFAULT_BRANCH" --ref "$GITHUB_REF" --sha "$SHA" --actor-id "$actor_id" \
+            --deploy --output "$RUNNER_TEMP/gate-again.out"
+      - name: Check out the base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.base_sha }}
+          path: base
+          persist-credentials: false
+      - name: Check out the commit as data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          path: pr
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Write the pull request event the checks read
+        env:
+          PR: ${{ inputs.pr }}
+          AUTHOR_ID: ${{ needs.resolve.outputs.author_id }}
+        run: printf '{"pull_request":{"number":%d,"user":{"id":%d}}}\n' "$PR" "$AUTHOR_ID" > "$RUNNER_TEMP/pr-event.json"
+      - name: Refuse a pull request that changes what its author may not
+        env:
+          SHA: ${{ inputs.sha }}
+        run: python3 kit/scripts/pr_scope.py --event "$RUNNER_TEMP/pr-event.json" --base base --head pr --head-sha "$SHA"
+      - name: Install the Salesforce CLI and the plugin
+        uses: ./kit/.github/actions/install-sf
+        with:
+          token: ${{ github.token }}
+      - name: Put the Salesforce CLI on the path
+        run: echo "$GITHUB_WORKSPACE/kit/sf-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Check the commit against its base
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          stop=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+          echo "::stop-commands::$stop"
+          status=0
+          sf eca template registry check --dir pr --base base --pr-event "$RUNNER_TEMP/pr-event.json" || status=$?
+          echo "::$stop::"
+          exit "$status"
+      - name: Refuse links and special files in the commit
+        run: |
+          set -euo pipefail
+          if find pr -path pr/.git -prune -o \( -type l -o \( ! -type f ! -type d \) \) -print | grep -q .; then
+            echo "The commit's checkout holds a link or a special file." >&2
+            exit 1
+          fi
+      - name: Sign in to the Dev Hub
+        env:
+          DEVHUB_CLIENT_ID: ${{ secrets.SF_CONSUMER_KEY }}
+          DEVHUB_JWT_KEY: ${{ secrets.SF_JWT_KEY }}
+          DEVHUB_USERNAME: ${{ vars.SF_USERNAME }}
+          DEVHUB_INSTANCE_URL: ${{ vars.SF_INSTANCE_URL }}
+        run: |
+          set -euo pipefail
+          key_file="$RUNNER_TEMP/devhub.key"
+          trap 'rm -f "$key_file"' EXIT
+          (umask 077 && printf '%s\n' "$DEVHUB_JWT_KEY" > "$key_file")
+          sf org login jwt --client-id "$DEVHUB_CLIENT_ID" --jwt-key-file "$key_file" \
+            --username "$DEVHUB_USERNAME" --instance-url "$DEVHUB_INSTANCE_URL" \
+            --alias devhub --set-default-dev-hub > /dev/null
+      - name: Create a scratch org
+        env:
+          # A Dev Hub signed in through an External Client App needs both.
+          SF_SCRATCH_SIGNUP_CONNECTED_APP: PlatformCLI
+          SF_SCRATCH_SIGNUP_CALLBACK_URL: http://localhost:1717/OauthRedirect
+        run: sf org create scratch --target-dev-hub devhub --definition-file kit/config/project-scratch-def.json --alias eca-registry-ci --duration-days 1 --wait 30 --no-track-source > /dev/null
+      - name: Sign out of the Dev Hub
+        if: always()
+        run: sf org logout --target-org devhub --no-prompt > /dev/null 2>&1
+      - name: Stop if the Dev Hub is still signed in
+        run: |
+          if sf org display --target-org devhub > /dev/null 2>&1; then echo "The Dev Hub is still signed in." >&2; exit 1; fi
+      - name: Deploy each test and compare what the org holds
+        run: |
+          set -euo pipefail
+          stop=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+          echo "::stop-commands::$stop"
+          status=0
+          python3 kit/scripts/scratch_tests.py --registry pr --org eca-registry-ci || status=$?
+          echo "::$stop::"
+          exit "$status"
+      - name: Delete the scratch org
+        if: always()
+        env:
+          DEVHUB_CLIENT_ID: ${{ secrets.SF_CONSUMER_KEY }}
+          DEVHUB_JWT_KEY: ${{ secrets.SF_JWT_KEY }}
+          DEVHUB_USERNAME: ${{ vars.SF_USERNAME }}
+          DEVHUB_INSTANCE_URL: ${{ vars.SF_INSTANCE_URL }}
+        run: |
+          set -uo pipefail
+          key_file="$RUNNER_TEMP/devhub.key"
+          trap 'rm -f "$key_file"' EXIT
+          (umask 077 && printf '%s\n' "$DEVHUB_JWT_KEY" > "$key_file")
+          sf org login jwt --client-id "$DEVHUB_CLIENT_ID" --jwt-key-file "$key_file" \
+            --username "$DEVHUB_USERNAME" --instance-url "$DEVHUB_INSTANCE_URL" --alias devhub > /dev/null 2>&1 || exit 0
+          sf org delete scratch --target-org eca-registry-ci --no-prompt > /dev/null 2>&1 || true
+          sf org logout --target-org devhub --no-prompt > /dev/null 2>&1 || true
+
+  report:
+    name: Record the results on the commit
+    needs: [resolve, check, deploy]
+    if: always() && needs.resolve.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Set registry/check and registry/scratch-deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.sha }}
+          DEPLOY: ${{ inputs.deploy }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          post() {
+            local context="$1" result="$2" state=failure
+            if [ "$result" = success ]; then state=success; fi
+            gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+              -f state="$state" -f context="$context" -f target_url="$RUN_URL" \
+              -f description="$context: $result" > /dev/null
+          }
+          post registry/check "$CHECK_RESULT"
+          if [ "$DEPLOY" = "true" ]; then post registry/scratch-deploy "$DEPLOY_RESULT"; fi
