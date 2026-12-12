@@ -1,0 +1,8 @@
+{
+  "name": "sf-cli-for-workflows",
+  "private": true,
+  "description": "Pins the Salesforce CLI that the workflows install.",
+  "dependencies": {
+    "@salesforce/cli": "2.161.16"
+  }
+}

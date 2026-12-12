@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the registry
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: registry
           persist-credentials: false
@@ -31,13 +31,13 @@ jobs:
           echo "repository=$repository" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - name: Check out the kit at its pinned commit
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ steps.kit.outputs.repository }}
           ref: ${{ steps.kit.outputs.commit }}
           path: kit
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
       - name: Install the Salesforce CLI and the pinned plugin from GitHub Packages
@@ -45,7 +45,9 @@ jobs:
           NODE_AUTH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          npm install --global @salesforce/cli
+          npm ci --ignore-scripts --prefix kit/sf-cli
+          export PATH="$GITHUB_WORKSPACE/kit/sf-cli/node_modules/.bin:$PATH"
+          echo "$GITHUB_WORKSPACE/kit/sf-cli/node_modules/.bin" >> "$GITHUB_PATH"
           umask 077
           npmrc="$RUNNER_TEMP/plugin.npmrc"
           {
@@ -60,7 +62,7 @@ jobs:
         run: sf eca template registry build --dir registry --out bundle --commit "$GITHUB_SHA"
       - name: Read the Pages configuration
         id: pages
-        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - name: Build the site
         working-directory: kit/site
         env:
@@ -78,7 +80,7 @@ jobs:
           SITE_BASE: ${{ steps.pages.outputs.base_path }}
           SITE_URL: ${{ steps.pages.outputs.origin }}
         run: npm test
-      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: kit/site/dist
 
@@ -91,4 +93,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
