@@ -1,0 +1,41 @@
+name: Install the Salesforce CLI and the sf eca plugin
+description: >-
+  Installs the Salesforce CLI from sf-cli/package-lock.json and the plugin from
+  plugin/package-lock.json, both with npm ci --ignore-scripts, then links the plugin. The
+  package token is read from the environment by npm and is never written to disk. The caller
+  adds the kit's sf-cli/node_modules/.bin to the path.
+inputs:
+  kit:
+    description: Path of the kit checkout, relative to the workspace.
+    required: false
+    default: kit
+  token:
+    description: A token that can read the plugin package in GitHub Packages.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install the Salesforce CLI from its lockfile
+      shell: bash
+      env:
+        KIT: ${{ inputs.kit }}
+      run: |
+        set -euo pipefail
+        npm ci --ignore-scripts --no-audit --no-fund --prefix "$KIT/sf-cli"
+    - name: Install the plugin from its lockfile and link it
+      shell: bash
+      env:
+        KIT: ${{ inputs.kit }}
+        NODE_AUTH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        npmrc="$RUNNER_TEMP/plugin.npmrc"
+        trap 'rm -f "$npmrc"' EXIT
+        # shellcheck disable=SC2016
+        printf '%s\n' '@composable-delivery:registry=https://npm.pkg.github.com' '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' > "$npmrc"
+        NPM_CONFIG_USERCONFIG="$npmrc" npm ci --ignore-scripts --no-audit --no-fund --prefix "$KIT/plugin"
+        rm -f "$npmrc"
+        unset NODE_AUTH_TOKEN
+        sf="$GITHUB_WORKSPACE/$KIT/sf-cli/node_modules/.bin/sf"
+        "$sf" plugins link --no-install "$GITHUB_WORKSPACE/$KIT/plugin/node_modules/@composable-delivery/sf-cli-plugin-eca"
+        "$sf" eca template registry check --help > /dev/null

@@ -27,7 +27,7 @@ jobs:
       - name: Resolve plugin/package-lock.json
         env:
           NODE_AUTH_TOKEN: ${{ github.token }}
-        run: |
+        run: |  # zizmor: ignore[adhoc-packages] -- --package-lock-only writes plugin/package-lock.json from plugin/package.json; nothing is installed or run
           set -euo pipefail
           npmrc="$RUNNER_TEMP/plugin.npmrc"
           trap 'rm -f "$npmrc"' EXIT
