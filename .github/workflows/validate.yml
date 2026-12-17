@@ -111,7 +111,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 kit/scripts/pr_scope.py --event "$GITHUB_EVENT_PATH" --base base --head pr --head-sha "$HEAD_SHA"
       - name: Install the Salesforce CLI and the plugin
-        uses: ./kit/.github/actions/install-sf
+        uses: ./kit/.github/actions/install-sf # zizmor: ignore[self-repository] -- ./kit is the checkout of the commit pinned in registry.yaml; $/ would resolve to the workflow's own commit instead
         with:
           token: ${{ github.token }}
       - name: Put the Salesforce CLI on the path
